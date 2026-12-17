@@ -6,6 +6,7 @@ import 'package:neom_commons/ui/theme/app_theme.dart';
 import 'package:neom_commons/utils/constants/app_assets.dart';
 import 'package:neom_commons/utils/constants/app_page_id_constants.dart';
 import 'package:neom_commons/utils/constants/translations/app_translation_constants.dart';
+import 'package:neom_core/utils/constants/app_payment_constants.dart';
 import 'package:sint/sint.dart'; // For SintBuilder
 
 import '../wallet_controller.dart'; // Your WalletController
@@ -121,15 +122,7 @@ class WalletCard extends StatelessWidget {
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        // Ensure controller.wallet.balance is available and finite
-                        ((controller.wallet?.balance.isFinite ?? false)
-                                ? controller.wallet!.balance.truncate()
-                                : 0)
-                            .toString()
-                            .replaceAllMapped(
-                              RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-                              (Match m) => '${m[1]},',
-                            ),
+                        _formatBalance(controller.wallet?.balance ?? 0),
                         maxLines: 1,
                         style: const TextStyle(
                           fontSize: 40, // Prominent balance
@@ -137,6 +130,15 @@ class WalletCard extends StatelessWidget {
                           color: Colors.white,
                           letterSpacing: 0.5,
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '≈ \$${((controller.wallet?.balance.isFinite ?? false ? controller.wallet!.balance : 0.0) * AppPaymentConstants.appCoinToMxn).toStringAsFixed(2)} MXN',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ],
@@ -158,5 +160,17 @@ class WalletCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _formatBalance(double raw) {
+    final safe = raw.isFinite && raw >= 0 ? raw : 0.0;
+    final intPart = safe.truncate().toString().replaceAllMapped(
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+          (Match m) => '${m[1]},',
+        );
+    final fractional = safe - safe.truncate();
+    if (fractional.abs() < 0.005) return intPart;
+    final decimals = safe.toStringAsFixed(2).split('.').last;
+    return '$intPart.$decimals';
   }
 }

@@ -22,11 +22,19 @@ import 'package:neom_core/utils/constants/app_route_constants.dart';
 import 'package:neom_core/utils/enums/app_currency.dart';
 import 'package:neom_core/utils/enums/app_in_use.dart';
 import 'package:neom_core/utils/enums/product_type.dart';
+import 'package:neom_core/utils/enums/transaction_type.dart';
 import 'package:neom_core/utils/neom_error_logger.dart';
 import 'package:sint/sint.dart';
 import 'package:sint_sentinel/sint_sentinel_core.dart';
 
 import '../data/firestore/wallet_firestore.dart';
+
+enum WalletTransactionFilter {
+  all,
+  physicalSales,
+  royalties,
+  other,
+}
 
 class WalletController extends SintController implements WalletService  {
 
@@ -63,8 +71,27 @@ class WalletController extends SintController implements WalletService  {
     return '${trimmed[0]}***${trimmed.substring(at)}';
   }
 
-  final userServiceImpl = Sint.find<UserService>();
-  final WalletRepository walletRepository = WalletFirestore();
+  final WalletRepository? _injectedWalletRepo;
+  WalletRepository? _lazyWalletRepo;
+  WalletRepository get walletRepository =>
+      _injectedWalletRepo ?? (_lazyWalletRepo ??= WalletFirestore());
+
+  final TransactionFirestore? _injectedTxFs;
+  TransactionFirestore? _lazyTxFs;
+  TransactionFirestore get _transactionFs =>
+      _injectedTxFs ?? (_lazyTxFs ??= TransactionFirestore());
+
+  final bool _autoLoad;
+
+  WalletController({
+    WalletRepository? walletRepository,
+    TransactionFirestore? transactionFirestore,
+    bool autoLoad = true,
+  })  : _injectedWalletRepo = walletRepository,
+        _injectedTxFs = transactionFirestore,
+        _autoLoad = autoLoad;
+
+  UserService get userServiceImpl => Sint.find<UserService>();
 
   RxBool isLoading = true.obs;
 
@@ -74,9 +101,85 @@ class WalletController extends SintController implements WalletService  {
   double get balance => wallet?.balance ?? 0;
 
   @override
-  Future<void> refreshWallet() => loadWallet();
+  Future<void> refreshWallet() => loadWalletInfo();
   Map<String, AppTransaction> transactions = {};
   Map<String, AppOrder> orders = {};
+
+  WalletTransactionFilter activeFilter = WalletTransactionFilter.all;
+
+  String get coinName =>
+      AppConfig.instance.appInUse == AppInUse.g ? 'GigCoins' : 'EMXI Coins';
+
+  String get coinTicker =>
+      AppConfig.instance.appInUse == AppInUse.g ? 'GC' : 'EC';
+
+  List<AppTransaction> get physicalSaleTransactions =>
+      transactions.values.where((tx) => tx.isPhysicalSale).toList();
+
+  List<AppTransaction> get royaltyTransactions => transactions.values
+      .where(
+        (tx) => !tx.isPhysicalSale && tx.type == TransactionType.royaltyPayout,
+      )
+      .toList();
+
+  List<AppTransaction> get otherTransactions => transactions.values
+      .where(
+        (tx) => !tx.isPhysicalSale && tx.type != TransactionType.royaltyPayout,
+      )
+      .toList();
+
+  List<AppTransaction> get filteredTransactions {
+    switch (activeFilter) {
+      case WalletTransactionFilter.all:
+        return transactions.values.toList();
+      case WalletTransactionFilter.physicalSales:
+        return physicalSaleTransactions;
+      case WalletTransactionFilter.royalties:
+        return royaltyTransactions;
+      case WalletTransactionFilter.other:
+        return otherTransactions;
+    }
+  }
+
+  int get physicalSalesCount => physicalSaleTransactions.length;
+
+  int get physicalCopiesSold => physicalSaleTransactions.fold<int>(0, (acc, tx) {
+        final q = tx.metadata?['quantity'];
+        final qty = q is num ? q.toInt() : int.tryParse(q?.toString() ?? '') ?? 1;
+        return acc + (qty > 0 ? qty : 1);
+      });
+
+  double get physicalSalesCoins =>
+      physicalSaleTransactions.fold<double>(0.0, (acc, tx) => acc + tx.amount);
+
+  double get physicalSalesMxn =>
+      physicalSaleTransactions.fold<double>(0.0, (acc, tx) {
+        final raw = tx.metadata?['authorAmountMxn'];
+        final parsed = raw is num
+            ? raw.toDouble()
+            : double.tryParse(raw?.toString() ?? '');
+        if (parsed != null && parsed.isFinite && parsed > 0) {
+          return acc + parsed;
+        }
+        return acc + (tx.amount * AppPaymentConstants.appCoinToMxn);
+      });
+
+  double get digitalRoyaltiesCoins =>
+      royaltyTransactions.fold<double>(0.0, (acc, tx) => acc + tx.amount);
+
+  double get digitalRoyaltiesMxn =>
+      digitalRoyaltiesCoins * AppPaymentConstants.appCoinToMxn;
+
+  bool get hasCreatorIncome =>
+      physicalSaleTransactions.isNotEmpty || royaltyTransactions.isNotEmpty;
+
+  void setFilter(WalletTransactionFilter filter) {
+    if (activeFilter == filter) return;
+    activeFilter = filter;
+    if (!_isClosed) {
+      update([AppPageIdConstants.walletHistory]);
+    }
+  }
 
   Rx<AppProduct> appCoinProduct = AppProduct().obs;
   List<AppProduct> appCoinProducts = [];
@@ -96,8 +199,12 @@ class WalletController extends SintController implements WalletService  {
     super.onInit();
     AppConfig.logger.d("Wallet Controller");
     try {
-      transaction?.senderId = userServiceImpl.user.email.trim();
-      unawaited(loadWalletInfo());
+      if (_autoLoad) {
+        transaction?.senderId = userServiceImpl.user.email.trim();
+        unawaited(loadWalletInfo());
+      } else {
+        isLoading.value = false;
+      }
     } catch (e, st) {
       NeomErrorLogger.recordError(e, st, module: 'neom_bank', operation: 'onInit');
       if (!_isClosed) {
@@ -151,9 +258,18 @@ class WalletController extends SintController implements WalletService  {
 
   Future<void> loadWallet() async {
     final ownerEmail = userServiceImpl.user.email.trim();
+    final lowerEmail = ownerEmail.toLowerCase();
     AppConfig.logger.t("Loading Wallet for ${_maskEmail(ownerEmail)}");
     wallet = await SintSentinel.guard(
-      () => walletRepository.getOrCreate(ownerEmail),
+      () async {
+        final exact = await walletRepository.getWallet(ownerEmail);
+        if (exact != null) return exact;
+        if (lowerEmail != ownerEmail) {
+          final lower = await walletRepository.getWallet(lowerEmail);
+          if (lower != null) return lower;
+        }
+        return walletRepository.getOrCreate(lowerEmail);
+      },
       tag: 'WalletController.loadWallet',
     );
   }
@@ -184,7 +300,7 @@ class WalletController extends SintController implements WalletService  {
     }
 
     final fetched = await SintSentinel.guard(
-      () => TransactionFirestore().retrieveByEmail(ownerEmail),
+      () => _transactionFs.retrieveByEmail(ownerEmail),
       tag: 'WalletController.loadTransactions',
     );
     List<AppTransaction> transactionsToSort = fetched.values.toList();

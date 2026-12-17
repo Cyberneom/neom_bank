@@ -8,8 +8,8 @@ import 'package:neom_core/utils/enums/transaction_type.dart';
 /// (must debit sender wallet). A mistake here = free money glitch.
 void main() {
   group('BankConstants categorization', () {
-    test('bankTransactions contains exactly the 5 system-origin types', () {
-      expect(BankConstants.bankTransactions, hasLength(5));
+    test('bankTransactions contains exactly the 6 system-origin types (including physicalSale)', () {
+      expect(BankConstants.bankTransactions, hasLength(6));
       expect(
         BankConstants.bankTransactions,
         containsAll([
@@ -18,6 +18,7 @@ void main() {
           TransactionType.loyaltyPoints,
           TransactionType.refund,
           TransactionType.royaltyPayout,
+          TransactionType.physicalSale,
         ]),
       );
     });

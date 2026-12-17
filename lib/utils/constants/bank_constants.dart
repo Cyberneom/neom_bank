@@ -8,6 +8,7 @@ class BankConstants {
     TransactionType.loyaltyPoints,
     TransactionType.refund,
     TransactionType.royaltyPayout,
+    TransactionType.physicalSale,
   ];
   static const List<TransactionType> userTransactions = [
     TransactionType.withdrawal,

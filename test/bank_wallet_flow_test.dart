@@ -126,8 +126,8 @@ void main() {
 
   // ─────────────────── TransactionType ───────────────────
   group('TransactionType', () {
-    test('9 tipos de transaccion', () {
-      expect(TransactionType.values, hasLength(9));
+    test('10 tipos de transaccion (incluye physicalSale)', () {
+      expect(TransactionType.values, hasLength(10));
     });
 
     test('bank transactions: sistema → usuario', () {
@@ -137,6 +137,7 @@ void main() {
         TransactionType.loyaltyPoints,
         TransactionType.refund,
         TransactionType.royaltyPayout,
+        TransactionType.physicalSale,
       ];
 
       // Verificar values individuales
@@ -145,9 +146,10 @@ void main() {
       expect(TransactionType.loyaltyPoints.value, 2);
       expect(TransactionType.refund.value, 3);
       expect(TransactionType.royaltyPayout.value, 8);
+      expect(TransactionType.physicalSale.value, 9);
 
-      // 5 tipos de bank transactions
-      expect(bankTxTypes, hasLength(5));
+      // 6 tipos de bank transactions
+      expect(bankTxTypes, hasLength(6));
     });
 
     test('user transactions: requieren fondos del sender', () {
